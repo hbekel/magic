@@ -1,16 +1,47 @@
 # -*- shell-script -*-
 
+# Files allowed with `magic allow`, one "sha256 path" per line.
+MAGIC_ALLOW="${MAGIC_ALLOW:-${XDG_STATE_HOME:-$HOME/.local/state}/magic/allow}"
+
+function magic_from() {
+    local dir="$1"
+    [[ -z "$dir" ]] && return
+
+    while [[ "$dir" != "/" ]]; do
+        [[ -r "$dir/.spells" ]] && echo "$dir"
+        dir="$(dirname "$dir")"
+    done
+}
+
+function magic_realpath() {
+    echo "$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+}
+
+function magic_hash() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum < "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 < "$1" | cut -d' ' -f1
+    fi
+}
+
+function magic_allowed() {
+    local real hash
+    real="$(magic_realpath "$1")" || return 1
+    # grep -F reads each line of a pattern as a separate pattern.
+    [[ "$real" == *$'\n'* ]] && return 1
+    hash="$(magic_hash "$1")"
+    [[ -n "$hash" && -r "$MAGIC_ALLOW" ]] && grep -qxF -e "$hash $real" -- "$MAGIC_ALLOW"
+}
+
+function magic_forget() {
+    [[ -f "$MAGIC_ALLOW" ]] || return 0
+    MAGIC_FILE="$1" awk 'substr($0, index($0, " ") + 1) != ENVIRON["MAGIC_FILE"]' \
+        "$MAGIC_ALLOW" > "$MAGIC_ALLOW.tmp" && mv -f "$MAGIC_ALLOW.tmp" "$MAGIC_ALLOW"
+}
+
 function magic_load() {
-
-    function magic_from() {
-        local dir="$1"
-        [[ -z "$dir" ]] && return
-
-        while [[ "$dir" != "/" ]]; do
-            [[ -r "$dir/.spells" ]] && echo "$dir"
-            dir="$(dirname "$dir")"
-        done
-    }
+    local magic spells names
 
     if [[ "$PWD" != "$MAGIC_LAST" ]]; then
 
@@ -19,15 +50,22 @@ function magic_load() {
 
         if [[ "$uninstall" != "$install" ]]; then
 
-            while read -r magic; do
-                if [[ ! -z "$magic" ]]; then
-                    unset -f $(${SHELL} "$magic/.spells") 2>/dev/null
-                fi
-            done <<< "$uninstall"
+            # The names echoed at load time: running the file again to get them
+            # would execute code that may have changed since it was allowed.
+            [[ -n "$MAGIC_SPELLS" ]] && unset -f $(echo $MAGIC_SPELLS) 2>/dev/null
+            MAGIC_SPELLS=""
 
             while read -r magic; do
                 if [[ ! -z "$magic" ]]; then
-                    source "$magic/.spells" > /dev/null
+                    spells="$magic/.spells"
+                    if magic_allowed "$spells"; then
+                        names="$(mktemp)"
+                        source "$spells" > "$names"
+                        MAGIC_SPELLS="$MAGIC_SPELLS $(cat "$names")"
+                        rm -f "$names"
+                    else
+                        printf 'magic: %s is not allowed, read it then run: magic allow %q\n' "$spells" "$spells" >&2
+                    fi
                 fi
             done <<< "$install"
         fi;
@@ -35,8 +73,37 @@ function magic_load() {
         unset install uninstall
         MAGIC_LAST="$PWD"
     fi;
+}
 
-    unset magic_from
+function magic() {
+    local file="$2"
+
+    case "$1" in
+        allow|deny)
+            if [[ -z "$file" ]]; then
+                file="$(magic_from "$PWD" | head -n 1)"
+                [[ -n "$file" ]] && file="$file/.spells"
+            fi
+            if [[ ! -r "$file" ]]; then
+                echo "magic: no readable .spells file here or above" >&2
+                return 1
+            fi
+            file="$(magic_realpath "$file")"
+            if [[ "$file" == *$'\n'* ]]; then
+                echo "magic: refusing a path that contains a newline" >&2
+                return 1
+            fi
+            mkdir -p "$(dirname "$MAGIC_ALLOW")"
+            magic_forget "$file"
+            [[ "$1" == allow ]] && echo "$(magic_hash "$file") $file" >> "$MAGIC_ALLOW"
+            MAGIC_LAST=""
+            magic_load
+            ;;
+        *)
+            echo "usage: magic allow|deny [path/to/.spells]" >&2
+            return 1
+            ;;
+    esac
 }
 
 if [ -n "$ZSH_VERSION" ]; then
