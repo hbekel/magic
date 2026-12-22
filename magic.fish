@@ -15,8 +15,12 @@ function magic_hash
 end
 
 function magic_allowed
-    test -r "$MAGIC_ALLOW"
-    and grep -qxF (magic_hash "$argv[1]")" "(realpath "$argv[1]") "$MAGIC_ALLOW"
+    # grep -F reads each line of a pattern as a separate pattern.
+    string match -q -- "*"\n"*" "$argv[1]"; and return 1
+    set -l real (realpath "$argv[1]"); or return 1
+    set -l hash (magic_hash "$argv[1]")
+    test (count $real) -eq 1 -a -n "$hash" -a -r "$MAGIC_ALLOW"
+    and grep -qxF -e "$hash $real" -- "$MAGIC_ALLOW"
 end
 
 function magic_from
@@ -87,6 +91,10 @@ function magic --description "Allow or deny the nearest .spells.fish"
         return 1
     end
     set file (realpath "$file")
+    if test (count $file) -ne 1
+        echo "magic: refusing a path that contains a newline" >&2
+        return 1
+    end
     mkdir -p (dirname "$MAGIC_ALLOW")
     if test -f "$MAGIC_ALLOW"
         MAGIC_FILE="$file" awk 'substr($0, index($0, " ") + 1) != ENVIRON["MAGIC_FILE"]' \

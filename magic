@@ -26,7 +26,12 @@ function magic_hash() {
 }
 
 function magic_allowed() {
-    [[ -r "$MAGIC_ALLOW" ]] && grep -qxF "$(magic_hash "$1") $(magic_realpath "$1")" "$MAGIC_ALLOW"
+    local real hash
+    real="$(magic_realpath "$1")" || return 1
+    # grep -F reads each line of a pattern as a separate pattern.
+    [[ "$real" == *$'\n'* ]] && return 1
+    hash="$(magic_hash "$1")"
+    [[ -n "$hash" && -r "$MAGIC_ALLOW" ]] && grep -qxF -e "$hash $real" -- "$MAGIC_ALLOW"
 }
 
 function magic_forget() {
@@ -84,6 +89,10 @@ function magic() {
                 return 1
             fi
             file="$(magic_realpath "$file")"
+            if [[ "$file" == *$'\n'* ]]; then
+                echo "magic: refusing a path that contains a newline" >&2
+                return 1
+            fi
             mkdir -p "$(dirname "$MAGIC_ALLOW")"
             magic_forget "$file"
             [[ "$1" == allow ]] && echo "$(magic_hash "$file") $file" >> "$MAGIC_ALLOW"
