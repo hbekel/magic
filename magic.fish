@@ -1,5 +1,24 @@
 #!/usr/bin/env fish
 
+# Files allowed with `magic allow`, one "sha256 path" per line.
+if not set -q MAGIC_ALLOW
+    set -q XDG_STATE_HOME; and set -g MAGIC_ALLOW "$XDG_STATE_HOME/magic/allow"
+    or set -g MAGIC_ALLOW "$HOME/.local/state/magic/allow"
+end
+
+function magic_hash
+    if command -q sha256sum
+        sha256sum < "$argv[1]" | cut -d' ' -f1
+    else
+        shasum -a 256 < "$argv[1]" | cut -d' ' -f1
+    end
+end
+
+function magic_allowed
+    test -r "$MAGIC_ALLOW"
+    and grep -qxF (magic_hash "$argv[1]")" "(realpath "$argv[1]") "$MAGIC_ALLOW"
+end
+
 function magic_from
     set -l dir "$argv[1]"
 
@@ -39,7 +58,11 @@ function magic_load --description "Load/unload spells based on current directory
             if test -n "$install"
                 for magic in $install
                     if test -n "$magic"
-                        source "$magic/.spells.fish" 2>/dev/null
+                        if magic_allowed "$magic/.spells.fish"
+                            source "$magic/.spells.fish" 2>/dev/null
+                        else
+                            printf 'magic: %s is not allowed, read it then run: magic allow %s\n' "$magic/.spells.fish" (string escape -- "$magic/.spells.fish") >&2
+                        end
                     end
                 end
             end
@@ -47,6 +70,36 @@ function magic_load --description "Load/unload spells based on current directory
 
         set -g MAGIC_LAST "$PWD"
     end
+end
+
+function magic --description "Allow or deny the nearest .spells.fish"
+    set -l file $argv[2]
+    if not contains -- "$argv[1]" allow deny
+        echo "usage: magic allow|deny [path/to/.spells.fish]" >&2
+        return 1
+    end
+    if test -z "$file"
+        set -l dir (magic_from "$PWD" | head -n 1)
+        test -n "$dir"; and set file "$dir/.spells.fish"
+    end
+    if not test -r "$file"
+        echo "magic: no readable .spells.fish file here or above" >&2
+        return 1
+    end
+    set file (realpath "$file")
+    mkdir -p (dirname "$MAGIC_ALLOW")
+    if test -f "$MAGIC_ALLOW"
+        MAGIC_FILE="$file" awk 'substr($0, index($0, " ") + 1) != ENVIRON["MAGIC_FILE"]' \
+            "$MAGIC_ALLOW" > "$MAGIC_ALLOW.tmp"; and mv -f "$MAGIC_ALLOW.tmp" "$MAGIC_ALLOW"
+    end
+    test "$argv[1]" = allow; and echo (magic_hash "$file")" $file" >> "$MAGIC_ALLOW"
+    for dir in (magic_from "$PWD")
+        for spell in (grep -oP '^function \K\S+' "$dir/.spells.fish" 2>/dev/null)
+            functions -e "$spell" 2>/dev/null
+        end
+    end
+    set -g MAGIC_LAST ""
+    magic_load
 end
 
 # Hook magic_load on directory change

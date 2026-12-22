@@ -37,6 +37,22 @@ the directory all functions will be `unset` again (provided the
 
 For fish shell, use `.spells.fish` instead. Note: echo is not needed for fish spells as the script looks for functions directly.
 
+## Allowing a `.spells` file
+
+Sourcing a `.spells` file runs its code, and any repository you clone or
+archive you extract may ship one. So a file is only sourced once you have
+allowed it. Until then, entering its directory prints:
+
+    magic: /path/to/project/.spells is not allowed, read it then run: magic allow /path/to/project/.spells
+
+Read the file, then run `magic allow` (the nearest `.spells` file) or
+`magic allow path/to/.spells`. `magic deny` revokes it.
+
+The allow list stores each file's path with its SHA-256 hash, in
+`$XDG_STATE_HOME/magic/allow` (`~/.local/state/magic/allow` by default, or
+`$MAGIC_ALLOW`). Any change to the file, a `git pull` included, revokes it
+until you allow it again.
+
 # Examples
 
 ## A simple `get` command for github
